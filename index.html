@@ -1,0 +1,481 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Celestial Journey - A Polished UI Experience</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;700&family=Playfair+Display:wght@700&display=swap" rel="stylesheet">
+    <style>
+        body {
+            background-color: #000010;
+            color: #EAEAEA;
+            font-family: 'Inter', sans-serif;
+            overflow: hidden;
+            cursor: grab;
+        }
+        canvas {
+            position: fixed;
+            top: 0;
+            left: 0;
+            outline: none;
+        }
+        .ui-layer {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            padding: clamp(1rem, 5vw, 2rem);
+            opacity: 0;
+            animation: fadeInUI 2s ease-in-out 4.5s forwards; /* Delayed to follow new intro animation */
+        }
+        .ui-layer > * { pointer-events: auto; }
+
+        .header-container, .footer-container {
+            width: 100%;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            position: relative;
+        }
+        .footer-container {
+            justify-content: space-between;
+        }
+
+        .title-container { text-align: center; }
+        .title { font-family: 'Playfair Display', serif; font-size: clamp(2rem, 8vw, 4rem); color: #fff; text-shadow: 0 0 15px rgba(255, 255, 255, 0.5); }
+        .subtitle { font-size: clamp(0.8rem, 2vw, 1rem); color: #aab; letter-spacing: 2px; text-transform: uppercase; }
+        
+        .nav-button, .explore-button {
+            background: rgba(255, 255, 255, 0.1);
+            border: 1px solid rgba(255, 255, 255, 0.2);
+            color: #fff;
+            padding: 0.75rem 1.5rem;
+            border-radius: 9999px;
+            cursor: pointer;
+            backdrop-filter: blur(5px);
+            transition: all 0.3s ease;
+            font-size: clamp(0.9rem, 2vw, 1rem);
+            white-space: nowrap;
+        }
+        .nav-button:hover, .explore-button:hover { background: rgba(255, 255, 255, 0.2); border-color: rgba(255, 255, 255, 0.4); transform: translateY(-2px); }
+        .nav-button:disabled { opacity: 0.3; cursor: not-allowed; transform: none; }
+        .explore-button {
+            position: absolute;
+            opacity: 1;
+        }
+        .hidden {
+            opacity: 0 !important;
+            pointer-events: none !important;
+            transform: translateY(10px);
+        }
+
+        .modal {
+            position: fixed;
+            bottom: 2rem;
+            left: 50%;
+            transform: translateX(-50%) translateY(120%);
+            background: rgba(10, 10, 25, 0.7);
+            backdrop-filter: blur(10px);
+            border: 1px solid rgba(100, 100, 220, 0.3);
+            border-radius: 1rem;
+            width: 90%;
+            max-width: 500px;
+            padding: 1.5rem;
+            color: #fff;
+            opacity: 0;
+            pointer-events: none;
+            transition: opacity 0.5s ease, transform 0.8s cubic-bezier(0.16, 1, 0.3, 1);
+            box-shadow: 0 0 50px rgba(76, 0, 130, 0.2);
+        }
+        .modal.visible { opacity: 1; pointer-events: auto; transform: translateX(-50%) translateY(0); }
+        
+        @keyframes fadeInUI { from { opacity: 0; } to { opacity: 1; } }
+    </style>
+</head>
+<body>
+    <div id="scene-container"></div>
+    <div class="ui-layer">
+        <header class="header-container">
+            <div class="title-container">
+                <h1 class="title">Celestial Journey</h1>
+                <p class="subtitle">A Narrative Design Experience</p>
+            </div>
+        </header>
+        <footer class="footer-container">
+            <button id="prev-btn" class="nav-button">Previous</button>
+            <button id="explore-btn" class="explore-button">Explore Space</button>
+            <button id="next-btn" class="nav-button">Next</button>
+        </footer>
+    </div>
+    <div id="modal" class="modal">
+        <h2 id="modal-title" class="text-2xl font-bold mb-2 font-serif"></h2>
+        <p id="modal-description" class="text-gray-300"></p>
+    </div>
+
+    <!-- Core Libraries -->
+    <script async src="https://unpkg.com/es-module-shims@1.3.6/dist/es-module-shims.js"></script>
+    <script type="importmap">
+    {
+        "imports": {
+            "three": "https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.module.js",
+            "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.128.0/examples/jsm/"
+        }
+    }
+    </script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.7.77/Tone.js" onload="window.toneLoaded = true;"></script>
+
+    <script type="module">
+        import * as THREE from 'three';
+        import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+        import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+        import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+
+        // --- Audio Context Management ---
+        let audioContextStarted = false;
+        let toneLoaded = false;
+        
+        function waitForTone() {
+            return new Promise((resolve) => {
+                if (window.toneLoaded && typeof Tone !== 'undefined') {
+                    toneLoaded = true;
+                    resolve();
+                } else {
+                    let attempts = 0;
+                    const maxAttempts = 50; // 5 seconds timeout
+                    const checkTone = () => {
+                        if (window.toneLoaded && typeof Tone !== 'undefined') {
+                            toneLoaded = true;
+                            resolve();
+                        } else if (attempts < maxAttempts) {
+                            attempts++;
+                            setTimeout(checkTone, 100);
+                        } else {
+                            console.warn('Tone.js failed to load, continuing without audio');
+                            resolve(); // Continue without audio
+                        }
+                    };
+                    checkTone();
+                }
+            });
+        }
+        
+        async function startAudioContext() {
+            if (!audioContextStarted && toneLoaded) {
+                try {
+                    await Tone.start();
+                    audioContextStarted = true;
+                    console.log('Audio context started successfully');
+                } catch (error) {
+                    console.warn('Failed to start audio context:', error);
+                }
+            }
+        }
+
+        // --- Basic Setup ---
+        const scene = new THREE.Scene();
+        const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 2000);
+        const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(window.devicePixelRatio);
+        document.getElementById('scene-container').appendChild(renderer.domElement);
+        camera.position.z = 20; // Start closer for the intro
+        
+        // --- Post-processing ---
+        const composer = new EffectComposer(renderer);
+        composer.addPass(new RenderPass(scene, camera));
+        const bloomPass = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.7, 0.4, 0.85);
+        composer.addPass(bloomPass);
+
+        // --- Sound Engine ---
+        let introSynth, navSynth;
+        
+        async function initializeAudio() {
+            try {
+                await waitForTone();
+                if (toneLoaded) {
+                    introSynth = new Tone.PolySynth(Tone.AMSynth, {
+                        harmonicity: 1.5,
+                        envelope: { attack: 2, decay: 0.1, sustain: 0.4, release: 2 },
+                        modulationEnvelope: { attack: 1, decay: 0.5, sustain: 0.8, release: 2 }
+                    }).toDestination();
+                    introSynth.volume.value = -10;
+                    
+                    navSynth = new Tone.Synth({ 
+                        oscillator: { type: "fatsine" }, 
+                        envelope: { attack: 0.01, decay: 0.1, sustain: 0.2, release: 0.8 } 
+                    }).toDestination();
+                }
+            } catch (error) {
+                console.warn('Failed to initialize audio synths:', error);
+            }
+        }
+
+        // --- Content & State Management ---
+        const celestialObjectsData = [
+            { name: "Project Alpha", description: "A foundational e-commerce platform built with cutting-edge technology, focusing on user experience and scalability.", type: 'planet', color: 0x4A90E2, size: 2.5, position: new THREE.Vector3(-35, 8, -25) },
+            { name: "Creative Showcase", description: "An interactive portfolio for a design agency, utilizing WebGL for dynamic visuals and animations.", type: 'planet', color: 0xD0021B, size: 1.8, position: new THREE.Vector3(25, -15, -10) },
+            { name: "About Us", description: "Our story, our mission, and the team that makes it all happen. We believe in crafting digital experiences that inspire and connect.", type: 'nebula', color: 0xBD10E0, size: 4, position: new THREE.Vector3(0, 20, 5) },
+            { name: "Contact", description: "Let's create something amazing together. Reach out to us for collaborations, inquiries, or just to say hello.", type: 'star', color: 0xF8E71C, size: 3, position: new THREE.Vector3(15, 5, -40) }
+        ];
+        const celestialObjects = [];
+        const clock = new THREE.Clock();
+        let currentTargetIndex = -1;
+        let cameraMode = 'intro'; // intro, tour, free
+        let targetPosition = new THREE.Vector3(0, 0, 100); // Initial camera target position (pulls back)
+        let targetLookAt = new THREE.Vector3();
+
+        // --- Helper Functions ---
+        /**
+         * Creates a procedural planet texture to avoid external image dependencies.
+         * @param {number} baseColor - The hex color of the planet.
+         * @returns {THREE.CanvasTexture} A procedurally generated texture.
+         */
+        function createProceduralTexture(baseColor) {
+            const canvas = document.createElement('canvas');
+            const size = 1024;
+            canvas.width = size;
+            canvas.height = size / 2;
+            const ctx = canvas.getContext('2d');
+
+            const color = new THREE.Color(baseColor);
+            ctx.fillStyle = `#${color.getHexString()}`;
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            // Add some noise and craters for detail
+            for (let i = 0; i < 3000; i++) {
+                const x = Math.random() * canvas.width;
+                const y = Math.random() * canvas.height;
+                const r = Math.random() * 15;
+                const craterColor = Math.random() > 0.5 ? 'rgba(0,0,0,0.2)' : 'rgba(255,255,255,0.1)';
+                ctx.fillStyle = craterColor;
+                ctx.beginPath();
+                ctx.arc(x, y, r, 0, Math.PI * 2);
+                ctx.fill();
+            }
+            return new THREE.CanvasTexture(canvas);
+        }
+
+
+        // --- Object Creation ---
+        celestialObjectsData.forEach(data => {
+            const container = new THREE.Group();
+            let finalObject;
+
+            if (data.type === 'planet') {
+                const geometry = new THREE.IcosahedronGeometry(data.size, 32);
+                const texture = createProceduralTexture(data.color);
+                const material = new THREE.MeshStandardMaterial({ map: texture, roughness: 0.8, metalness: 0.1, transparent: true, opacity: 0 });
+                finalObject = new THREE.Mesh(geometry, material);
+            } else if (data.type === 'star') {
+                const geometry = new THREE.SphereGeometry(data.size, 32, 32);
+                const starMaterial = new THREE.MeshBasicMaterial({ color: data.color, blending: THREE.AdditiveBlending, transparent: true, opacity: 0 });
+                finalObject = new THREE.Mesh(geometry, starMaterial);
+                finalObject.add(new THREE.PointLight(data.color, 2, 100));
+            } else { // nebula
+                const geometry = new THREE.SphereGeometry(data.size, 32, 32);
+                const nebulaMaterial = new THREE.ShaderMaterial({
+                    uniforms: { time: { value: 1.0 }, color: { value: new THREE.Color(data.color) }, opacity: { value: 0.0 } },
+                    vertexShader: `varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+                    fragmentShader: `uniform float time; uniform vec3 color; uniform float opacity; varying vec2 vUv; float noise(vec2 st) { return fract(sin(dot(st.xy, vec2(12.9898,78.233))) * 43758.5453123); } void main() { vec2 uv = vUv - 0.5; float d = length(uv); float noiseVal = noise(vUv * 5.0 + time * 0.1); float finalOpacity = pow(1.0 - d, 3.0) * 0.5 + noiseVal * 0.1; gl_FragColor = vec4(color, finalOpacity * opacity); }`,
+                    transparent: true, blending: THREE.AdditiveBlending, depthWrite: false
+                });
+                finalObject = new THREE.Mesh(geometry, nebulaMaterial);
+            }
+            
+            container.userData = data;
+            container.position.copy(data.position);
+            container.scale.set(0.01, 0.01, 0.01); // Start tiny
+            container.add(finalObject);
+            scene.add(container);
+            celestialObjects.push(container);
+        });
+
+        // --- Starfield ---
+        const starGeometry = new THREE.BufferGeometry();
+        const starVertices = [];
+        for (let i = 0; i < 15000; i++) starVertices.push((Math.random() - 0.5) * 2000, (Math.random() - 0.5) * 2000, (Math.random() - 0.5) * 2000);
+        starGeometry.setAttribute('position', new THREE.Float32BufferAttribute(starVertices, 3));
+        const starfield = new THREE.Points(starGeometry, new THREE.PointsMaterial({ color: 0xaaaaaa, size: 0.7 }));
+        scene.add(starfield);
+
+        // --- Lighting ---
+        scene.add(new THREE.AmbientLight(0x606080, 0.8));
+        const dirLight = new THREE.DirectionalLight(0xffffff, 0.8);
+        dirLight.position.set(5, 5, 5);
+        scene.add(dirLight);
+
+        // --- Interactivity & Navigation ---
+        let isDragging = false;
+        let previousMousePosition = { x: 0, y: 0 };
+        const modal = document.getElementById('modal'), modalTitle = document.getElementById('modal-title'), modalDescription = document.getElementById('modal-description');
+        const prevBtn = document.getElementById('prev-btn'), nextBtn = document.getElementById('next-btn'), exploreBtn = document.getElementById('explore-btn');
+
+        async function navigateTo(index) {
+            if (index < 0 || index >= celestialObjects.length) return;
+            
+            try {
+                if (toneLoaded) {
+                    await startAudioContext();
+                    if (navSynth) {
+                        navSynth.triggerAttackRelease("C3", "8n");
+                    }
+                }
+            } catch (error) {
+                console.warn('Audio playback failed:', error);
+            }
+            
+            currentTargetIndex = index;
+            const targetObject = celestialObjects[currentTargetIndex];
+            cameraMode = 'tour';
+            
+            const offset = targetObject.userData.size * 4;
+            targetPosition.set(targetObject.position.x, targetObject.position.y, targetObject.position.z + offset);
+            targetLookAt.copy(targetObject.position);
+
+            modalTitle.textContent = targetObject.userData.name;
+            modalDescription.textContent = targetObject.userData.description;
+            modal.classList.add('visible');
+            
+            updateNavButtons();
+        }
+        
+        function enterExploreMode() {
+            cameraMode = 'free';
+            currentTargetIndex = -1;
+            targetPosition.set(0, 0, 40);
+            targetLookAt.set(0, 0, 0);
+            modal.classList.remove('visible');
+            updateNavButtons();
+        }
+
+        function updateNavButtons() {
+            if (cameraMode === 'tour') {
+                prevBtn.classList.remove('hidden');
+                nextBtn.classList.remove('hidden');
+                exploreBtn.textContent = 'Explore Space';
+                prevBtn.disabled = currentTargetIndex <= 0;
+                nextBtn.disabled = currentTargetIndex >= celestialObjects.length - 1;
+            } else { // free or intro
+                prevBtn.classList.add('hidden');
+                nextBtn.classList.add('hidden');
+                exploreBtn.textContent = 'Begin Tour';
+            }
+        }
+
+        prevBtn.addEventListener('click', () => navigateTo(currentTargetIndex - 1));
+        nextBtn.addEventListener('click', () => navigateTo(currentTargetIndex + 1));
+        exploreBtn.addEventListener('click', () => {
+            if (cameraMode === 'tour') enterExploreMode();
+            else navigateTo(0);
+        });
+
+        window.addEventListener('mousedown', (e) => { isDragging = true; document.body.style.cursor = 'grabbing'; });
+        window.addEventListener('mouseup', () => { isDragging = false; document.body.style.cursor = 'grab'; });
+        window.addEventListener('mousemove', (e) => {
+            const deltaX = e.clientX - previousMousePosition.x;
+            if (isDragging) {
+                if (cameraMode === 'tour' && currentTargetIndex !== -1) {
+                    const target = celestialObjects[currentTargetIndex].position;
+                    camera.position.sub(target);
+                    const quaternion = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), deltaX * -0.005);
+                    camera.position.applyQuaternion(quaternion);
+                    camera.position.add(target);
+                } else if (cameraMode === 'free') {
+                    const deltaRotationQuaternion = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, deltaX * 0.002, 0, 'XYZ'));
+                    scene.quaternion.multiplyQuaternions(deltaRotationQuaternion, scene.quaternion);
+                }
+            }
+            previousMousePosition = { x: e.clientX, y: e.clientY };
+        });
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            composer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        // --- Animation Loop ---
+        const introDuration = 4.0; // seconds
+        function animate() {
+            requestAnimationFrame(animate);
+            const elapsedTime = clock.getElapsedTime();
+            const deltaTime = clock.getDelta();
+
+            // Intro "Genesis" Animation
+            if (cameraMode === 'intro') {
+                const progress = Math.min(elapsedTime / introDuration, 1.0);
+                const easeProgress = 1 - Math.pow(1 - progress, 4); // Ease out quart
+
+                celestialObjects.forEach(obj => {
+                    // Animate scale and opacity
+                    obj.scale.lerp(new THREE.Vector3(1, 1, 1), easeProgress * 0.1);
+                    
+                    const finalObject = obj.children[0];
+                    if (finalObject.material.uniforms && finalObject.material.uniforms.opacity) {
+                         finalObject.material.uniforms.opacity.value = easeProgress;
+                    } else {
+                        finalObject.material.opacity = easeProgress;
+                    }
+                });
+
+                if (progress >= 1) {
+                    setTimeout(() => navigateTo(0), 500);
+                }
+            }
+
+            // Smooth camera movement
+            camera.position.lerp(targetPosition, 2 * deltaTime);
+            camera.lookAt(targetLookAt);
+            
+            // Object animations
+            celestialObjects.forEach(obj => {
+                obj.children[0].rotation.y += 0.001;
+                if (obj.userData.type === 'nebula' && obj.children[0].material.uniforms) obj.children[0].material.uniforms.time.value = elapsedTime;
+            });
+            starfield.rotation.y += 0.00005;
+
+            composer.render();
+        }
+        
+        // --- Initial Load ---
+        async function initializeApp() {
+            try {
+                // Initialize audio after a user interaction
+                await initializeAudio();
+                
+                // Start intro music after user interaction
+                document.addEventListener('click', async () => {
+                    try {
+                        await startAudioContext();
+                        if (introSynth) {
+                            introSynth.triggerAttackRelease(["C2", "G2", "C3"], introDuration);
+                        }
+                    } catch (error) {
+                        console.warn('Failed to start intro music:', error);
+                    }
+                }, { once: true });
+                
+                updateNavButtons();
+                animate();
+            } catch (error) {
+                console.error('Failed to initialize app:', error);
+            }
+        }
+        
+        // Wait for DOM and scripts to load
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', initializeApp);
+        } else {
+            initializeApp();
+        }
+    </script>
+</body>
+</html>
